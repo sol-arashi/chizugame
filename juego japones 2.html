@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>街（まち）マップの方向（ほうこう）ゲーム — オーガニック版</title>
+<style>
+  :root{
+    --cell: 56px;
+    --road: #e5e7eb;
+    --line: #cbd5e1;
+    --grass: #d1fae5;
+    --block: #f8fafc;
+  }
+  body{
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, "Noto Sans JP", sans-serif;
+    background:#f0f8ff;
+    margin:0; padding:24px;
+    color:#111827;
+  }
+  h1{font-size:22px; margin:0 0 8px;}
+  .sub{color:#374151; margin-bottom:16px;}
+  #toolbar{
+    display:flex; flex-wrap:wrap; gap:12px; align-items:center;
+    background:#fff; padding:12px; border-radius:12px; border:1px solid #e5e7eb;
+  }
+  select, button, label{ font-size:14px; }
+  button{
+    padding:8px 12px; border-radius:10px; border:1px solid #94a3b8; background:#fff; cursor:pointer;
+  }
+  button:hover{background:#f8fafc}
+  #game{
+    margin:16px auto; width:max-content;
+    display:grid;
+    grid-template-columns: repeat(12, var(--cell));
+    grid-template-rows: repeat(12, var(--cell));
+    gap:2px; background:#94a3b8; padding:2px; border-radius:10px;
+  }
+  .cell{
+    width:var(--cell); height:var(--cell);
+    display:flex; align-items:center; justify-content:center;
+    font-size:22px; line-height:1.1; text-align:center;
+    position:relative; border-radius:6px;
+    user-select:none;
+  }
+  /* Calles */
+  .road{
+    background: var(--road);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .road.h::after{
+    content:""; position:absolute; top:50%; left:6px; right:6px; height:2px;
+    background: repeating-linear-gradient(90deg, rgba(107,114,128,.6) 0 10px, transparent 10px 18px);
+    transform: translateY(-50%);
+    opacity:.9;
+  }
+  .road.v::before{
+    content:""; position:absolute; left:50%; top:6px; bottom:6px; width:2px;
+    background: repeating-linear-gradient(0deg, rgba(107,114,128,.6) 0 10px, transparent 10px 18px);
+    transform: translateX(-50%);
+    opacity:.9;
+  }
+  .park{
+    background: var(--grass);
+    border:1px solid #a7f3d0;
+  }
+  .block{
+    background: var(--block);
+    border:1px solid #e5e7eb;
+  }
+  .poi{
+    font-size:18px;
+    display:flex; flex-direction:column; align-items:center; justify-content:center;
+    pointer-events:none;
+  }
+  .poi .em{font-size:22px}
+  .player{
+    font-size:26px; filter: drop-shadow(0 1px 0 #fff);
+    pointer-events:none;
+  }
+  #hud{
+    display:flex; gap:12px; flex-wrap:wrap; align-items:center; justify-content:center;
+    margin:10px 0;
+  }
+  #instruction, #status{
+    background:#fff; border:1px solid #e5e7eb; border-radius:10px; padding:10px 12px;
+    min-width:260px;
+  }
+  #instruction ruby rt, #status ruby rt{ font-size:12px; color:#374151 }
+  #arrival{
+    margin-top:10px; font-size:20px; color:#059669; font-weight:700;
+  }
+  .hint{font-size:12px; color:#6b7280}
+  #connectivity{
+    margin-top:8px; font-size:13px;
+  }
+  #connectivity.ok{ color:#065f46; }
+  #connectivity.warn{ color:#b45309; }
+</style>
+</head>
+<body>
+  <h1>🗾 街（まち）マップの方向（ほうこう）ゲーム — オーガニック</h1>
+  <div class="sub">
+    矢印（やじるし）キーで動（うご）いて、目的地（もくてきち）まで行（い）きましょう。<br>
+    ※ 一部（いちぶ）は建物（たてもの）や公園（こうえん）で通行（つうこう）できません。
+  </div>
+
+  <div id="toolbar">
+    <label>
+      形式（けいしき）：
+      <select id="formality">
+        <option value="formal">てください（正式：せいしき）</option>
+        <option value="casual">て（カジュアル）</option>
+      </select>
+    </label>
+
+    <label>
+      モード：
+      <select id="mode">
+        <option value="teach">説明（せつめい）あり</option>
+        <option value="silent">説明（せつめい）なし</option>
+      </select>
+    </label>
+
+    <label>
+      目的地（もくてきち）：
+      <select id="destSelect"></select>
+    </label>
+
+    <button id="setDestBtn">目的地（もくてきち）を決（き）める（ランダム）</button>
+    <button id="resetBtn">最初（さいしょ）から</button>
+    <span class="hint">⟵ まず目的地（もくてきち）を選（えら）んでね</span>
+  </div>
+
+  <div id="game"></div>
+
+  <div id="hud">
+    <div id="instruction">
+      <ruby>チュートリアル<rt>ちゅーとりある</rt></ruby>：
+      <ruby>矢印<rt>やじるし</rt></ruby>キー（←↑→↓）で
+      <ruby>移動<rt>いどう</rt></ruby>します。<br>
+      <span class="hint">（モードを「説明なし」にすると表示は消（き）えます）</span>
+    </div>
+    <div>
+      <div id="status">—</div>
+      <div id="connectivity" class="ok">接続（せつぞく）チェック：OK（おーけー）</div>
+    </div>
+  </div>
+  <div id="arrival"></div>
+
+<script>
+/* =============== MAPA ORGÁNICO (12x12) ===============
+   Códigos:
+     'h'  = calle horizontal
+     'v'  = calle vertical
+     'b'  = calle con cruce (dibujar h + v)
+     '2'  = parque/plaza (bloquea)
+     '0'  = edificio/bloque (bloquea)
+   Nota: A nivel movimiento, cualquier 'h'/'v'/'b' cuenta como transitable.
+======================================================= */
+
+const W=12, H=12;
+const map = [
+/* y0 */ ["0","h","h","h","h","b","h","h","h","h","h","0"],
+/* y1 */ ["v","0","0","2","0","v","0","0","2","0","v","v"],
+/* y2 */ ["v","h","h","b","h","b","h","h","b","h","v","v"],
+/* y3 */ ["v","0","2","0","0","v","0","2","0","0","0","v"],
+/* y4 */ ["v","h","h","h","0","b","h","h","h","0","0","v"],
+/* y5 */ ["v","0","0","h","v","0","0","0","v","0","0","v"],
+/* y6 */ ["v","h","b","b","v","h","h","b","v","h","h","v"],
+/* y7 */ ["0","0","0","0","v","0","2","0","v","0","0","v"],
+/* y8 */ ["v","h","h","h","v","h","h","h","v","h","h","v"],
+/* y9 */ ["v","0","0","0","0","0","0","0","0","0","0","v"],
+/* y10*/ ["v","h","h","h","h","h","h","h","h","h","h","v"],
+/* y11*/ ["0","v","v","v","v","v","v","v","v","v","v","0"],
+];
+
+/* ===== Componentes de UI ===== */
+const gridEl = document.getElementById("game");
+const instructionEl = document.getElementById("instruction");
+const statusEl = document.getElementById("status");
+const arrivalEl = document.getElementById("arrival");
+const connectivityEl = document.getElementById("connectivity");
+const formalitySel = document.getElementById("formality");
+const modeSel = document.getElementById("mode");
+const destSelect = document.getElementById("destSelect");
+const setDestBtn = document.getElementById("setDestBtn");
+const resetBtn = document.getElementById("resetBtn");
+
+/* ===== Puntos de interés (todos en celdas de calle) ===== */
+const POIS = [
+  {id:"lib", x:2, y:2, emoji:"📚", name:"図書館", kana:"としょかん", es:"biblioteca"},
+  {id:"dep", x:5, y:0, emoji:"🏬", name:"デパート", kana:"でぱーと", es:"shopping"},
+  {id:"bak", x:3, y:8, emoji:"🥖", name:"パンや", kana:"ぱんや", es:"panadería"},
+  {id:"phm", x:9, y:2, emoji:"💊", name:"薬や", kana:"くすりや", es:"farmacia"},
+  {id:"sch", x:6, y:6, emoji:"🏫", name:"学校", kana:"がっこう", es:"escuela"},
+  {id:"prk", x:2, y:4, emoji:"🌳", name:"公園", kana:"こうえん", es:"parque"},
+  {id:"hos", x:10,y:0, emoji:"🏥", name:"病院", kana:"びょういん", es:"hospital"},
+  {id:"hom", x:10,y:10,emoji:"🏠", name:"家", kana:"いえ", es:"casa"},
+  {id:"sta", x:1, y:11,emoji:"🚉", name:"駅", kana:"えき", es:"estación"},
+  {id:"pol", x:4, y:6, emoji:"🚓", name:"交番", kana:"こうばん", es:"comisaría"}
+];
+
+/* ===== Estado del jugador ===== */
+let player = {x:0, y:1}; // sobre 'v' en el borde izquierdo
+let dest = null;
+let lastDir = null; // "R","L","U","D"
+let straightCount = 0;
+
+/* ===== Helpers de mapa ===== */
+function isRoadVal(v){ return v==="h" || v==="v" || v==="b"; }
+function isRoad(x,y){ return isRoadVal(map[y]?.[x]); }
+function inside(x,y){ return x>=0 && y>=0 && x<W && y<H; }
+function getPoiById(id){ return POIS.find(p=>p.id===id); }
+function getPoiAt(x,y){ return POIS.find(p=>p.x===x && p.y===y); }
+
+/* ===== Dibujar tablero ===== */
+function draw(){
+  gridEl.innerHTML = "";
+  for (let y=0; y<H; y++){
+    for (let x=0; x<W; x++){
+      const cell = document.createElement("div");
+      const v = map[y][x];
+      if (v==="2") cell.className="cell park";
+      else if (v==="0") cell.className="cell block";
+      else if (v==="h") cell.className="cell road h";
+      else if (v==="v") cell.className="cell road v";
+      else if (v==="b") cell.className="cell road h v";
+
+      const poi = getPoiAt(x,y);
+      if (poi){
+        cell.innerHTML = `<div class="poi">
+          <div class="em">${poi.emoji}</div>
+          <div><ruby>${poi.name}<rt>${poi.kana}</rt></ruby></div>
+        </div>`;
+      }
+
+      if (player.x===x && player.y===y){
+        const ply = document.createElement("div");
+        ply.className = "player";
+        ply.textContent = "😎";
+        cell.appendChild(ply);
+      }
+
+      if (dest && dest.x===x && dest.y===y){
+        cell.style.outline = "3px solid #22c55e";
+      }
+
+      gridEl.appendChild(cell);
+    }
+  }
+
+  if (dest){
+    statusEl.innerHTML = `目的地（もくてきち）：<ruby>${dest.name}<rt>${dest.kana}</rt></ruby> ${dest.emoji}`;
+  }else{
+    statusEl.textContent = "—";
+  }
+}
+
+/* ===== Japonés con furigana ===== */
+function ruby(text, kana){ return `<ruby>${text}<rt>${kana}</rt></ruby>`; }
+const INSTR = {
+  right:{formal: ruby("右（みぎ）に行（い）ってください","みぎ　に　いって　ください"),
+         casual: ruby("右（みぎ）に行（い）って","みぎ　に　いって")},
+  left:{formal:  ruby("左（ひだり）に行（い）ってください","ひだり　に　いって　ください"),
+         casual: ruby("左（ひだり）に行（い）って","ひだり　に　いって")},
+  up:{formal:    ruby("上（うえ）に行（い）ってください","うえ　に　いって　ください"),
+         casual: ruby("上（うえ）に行（い）って","うえ　に　いって")},
+  down:{formal:  ruby("下（した）に行（い）ってください","した　に　いって　ください"),
+         casual: ruby("下（した）に行（い）って","した　に　いって")},
+  stop:{formal:  ruby("止（と）まってください","とまって　ください"),
+         casual: ruby("止（と）まって","とまって")},
+  straight:{formal: ruby("まっすぐ行（い）ってください","まっすぐ　いって　ください"),
+            casual: ruby("まっすぐ行（い）って","まっすぐ　いって")},
+  arrived: ruby("到着（とうちゃく）しました！ よくできました！","とうちゃく　しました！　よく　できました！")
+};
+
+/* ===== Reglas de movimiento ===== */
+function canEnter(x,y){
+  if (!inside(x,y)) return false;
+  // Se puede entrar a cualquier celda de calle; POI están sobre calles
+  return isRoad(x,y);
+}
+
+function move(dx,dy, dirTag){
+  const nx = player.x + dx;
+  const ny = player.y + dy;
+  if (!canEnter(nx,ny)) return;
+
+  player.x = nx; player.y = ny;
+
+  // "まっすぐ" si repite dirección
+  if (dirTag===lastDir){
+    straightCount++;
+  } else {
+    straightCount = 1;
+    lastDir = dirTag;
+  }
+
+  // Instrucciones (si modo teach)
+  if (modeSel.value==="teach"){
+    const form = formalitySel.value;
+    let msg;
+    if (straightCount>=2){
+      msg = INSTR.straight[form];
+    } else {
+      if (dirTag==="R") msg = INSTR.right[form];
+      if (dirTag==="L") msg = INSTR.left[form];
+      if (dirTag==="U") msg = INSTR.up[form];
+      if (dirTag==="D") msg = INSTR.down[form];
+    }
+    instructionEl.innerHTML = msg;
+  } else {
+    instructionEl.innerHTML = "";
+  }
+
+  // ¿Llegó?
+  if (dest && player.x===dest.x && player.y===dest.y){
+    arrivalEl.innerHTML = INSTR.arrived;
+    dest = null;
+  } else {
+    arrivalEl.textContent = "";
+  }
+
+  draw();
+}
+
+document.addEventListener("keydown", (e)=>{
+  if (e.key==="ArrowRight"){ e.preventDefault(); move(1,0,"R"); }
+  if (e.key==="ArrowLeft"){  e.preventDefault(); move(-1,0,"L"); }
+  if (e.key==="ArrowUp"){    e.preventDefault(); move(0,-1,"U"); }
+  if (e.key==="ArrowDown"){  e.preventDefault(); move(0,1,"D"); }
+  if (e.key===" "){          e.preventDefault();
+    if (modeSel.value==="teach"){
+      instructionEl.innerHTML = INSTR.stop[formalitySel.value];
+    }
+  }
+});
+
+/* ===== Destinos ===== */
+function fillDestSelect(){
+  destSelect.innerHTML = "";
+  POIS.forEach(p=>{
+    const opt = document.createElement("option");
+    opt.value = p.id;
+    opt.textContent = `${p.emoji} ${p.name} / ${p.es}`;
+    destSelect.appendChild(opt);
+  });
+}
+fillDestSelect();
+
+destSelect.addEventListener("change", ()=>{
+  const p = getPoiById(destSelect.value);
+  if (p){ dest = p; draw(); arrivalEl.textContent=""; }
+});
+setDestBtn.addEventListener("click", ()=>{
+  dest = POIS[Math.floor(Math.random()*POIS.length)];
+  destSelect.value = dest.id;
+  draw(); arrivalEl.textContent="";
+});
+resetBtn.addEventListener("click", ()=>{
+  player = {x:0, y:1};
+  lastDir = null; straightCount = 0;
+  dest = null;
+  arrivalEl.textContent = "";
+  instructionEl.innerHTML = `<ruby>チュートリアル<rt>ちゅーとりある</rt></ruby>：<ruby>矢印<rt>やじるし</rt></ruby>キーで<ruby>移動<rt>いどう</rt></ruby>します。`;
+  draw();
+  checkConnectivity();
+});
+
+/* ===== Chequeo de conectividad (BFS) ===== */
+function neighbors(x,y){
+  return [
+    [x+1,y],[x-1,y],[x,y+1],[x,y-1]
+  ].filter(([nx,ny])=> inside(nx,ny) && isRoad(nx,ny));
+}
+function bfsReachable(from){
+  const key=(x,y)=>`${x},${y}`;
+  const q=[[from.x,from.y]];
+  const seen=new Set([key(from.x,from.y)]);
+  while(q.length){
+    const [x,y]=q.shift();
+    for (const [nx,ny] of neighbors(x,y)){
+      const k=key(nx,ny);
+      if (!seen.has(k)){
+        seen.add(k); q.push([nx,ny]);
+      }
+    }
+  }
+  return seen;
+}
+function checkConnectivity(){
+  const seen = bfsReachable(player);
+  const allReachable = POIS.every(p=> seen.has(`${p.x},${p.y}`));
+  if (allReachable){
+    connectivityEl.className="ok";
+    connectivityEl.textContent="接続（せつぞく）チェック：OK（おーけー）— すべて到達（とうたつ）できます。";
+  }else{
+    connectivityEl.className="warn";
+    const blocked = POIS.filter(p=> !seen.has(`${p.x},${p.y}`))
+                        .map(p=> `${p.emoji}${p.name}`);
+    connectivityEl.textContent = "接続（せつぞく）チェック：注意（ちゅうい）— 到達不可（とうたつふか）： " + blocked.join("、");
+  }
+}
+
+/* ===== Inicio ===== */
+draw();
+checkConnectivity();
+</script>
+</body>
+</html>
